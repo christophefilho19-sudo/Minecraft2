@@ -338,7 +338,7 @@ for(let i=0;i<260;i++){ const a=Math.random()*Math.PI*2, el=0.18+Math.random()*1
 starGeo.setAttribute('position',new THREE.Float32BufferAttribute(starPos,3));
 const starMat=new THREE.PointsMaterial({color:0xffffff,size:0.9,transparent:true,opacity:0,fog:false});
 const stars=new THREE.Points(starGeo,starMat); stars.renderOrder=-2; scene.add(stars);
-  const SAVE_KEY='mc3d_normal_v6';
+  const SAVE_KEY='mc3d_normal_v7';
 let saveState={deltas:{},pos:null,hotbar:null,seed:null};
 try{ const r=localStorage.getItem(SAVE_KEY); if(r) saveState=Object.assign(saveState,JSON.parse(r)); }catch(e){}
 let deltas=saveState.deltas||{};
@@ -530,7 +530,44 @@ function spawnBoatLocal(id,x,y,z,yaw=0){
   g.add(hull,sideL,sideR,back,front); scene.add(g); boats.set(id,{id,mesh:g,x,y,z,yaw});
 }
 function removeBoatLocal(id){ const bt=boats.get(id); if(!bt) return; if(ridingBoatId===id) ridingBoatId=null; scene.remove(bt.mesh); boats.delete(id); }
-  function makeNickSprite(nick){
+  function makeTex(w,h,fn){
+  const c=document.createElement('canvas'); c.width=w; c.height=h; fn(c.getContext('2d'));
+  const t=new THREE.CanvasTexture(c); t.magFilter=t.minFilter=THREE.NearestFilter; return t;
+}
+function makeSteveFaceTex(skinCol){
+  return makeTex(8,8,x=>{
+    x.fillStyle=skinCol||'#b88462'; x.fillRect(0,0,8,8);
+    x.fillStyle='#3b2516'; x.fillRect(0,0,8,2); x.fillRect(0,2,1,1); x.fillRect(7,2,1,1);
+    x.fillStyle='#ffffff'; x.fillRect(1,4,2,1); x.fillRect(5,4,2,1);
+    x.fillStyle='#4a3db8'; x.fillRect(2,4,1,1); x.fillRect(5,4,1,1);
+    x.fillStyle='#8d5b3e'; x.fillRect(3,5,2,1);
+    x.fillStyle='#5c3824'; x.fillRect(2,6,4,1); x.fillRect(2,7,1,1); x.fillRect(5,7,1,1);
+  });
+}
+function makeCowFaceTex(){
+  return makeTex(8,8,x=>{
+    x.fillStyle='#3b2a20'; x.fillRect(0,0,8,8);
+    x.fillStyle='#b8b8b8'; x.fillRect(2,0,3,3); x.fillRect(3,3,2,1);
+    x.fillStyle='#ffffff'; x.fillRect(1,3,1,1); x.fillRect(6,3,1,1);
+    x.fillStyle='#111111'; x.fillRect(0,3,1,1); x.fillRect(7,3,1,1);
+    x.fillStyle='#9a9a9a'; x.fillRect(1,5,6,3);
+    x.fillStyle='#222222'; x.fillRect(2,6,1,1); x.fillRect(5,6,1,1);
+  });
+}
+function makeSheepFaceTex(){
+  return makeTex(8,8,x=>{
+    x.fillStyle='#d8d8d8'; x.fillRect(0,0,8,2);
+    x.fillStyle='#c4a287'; x.fillRect(0,2,8,6);
+    x.fillStyle='#ffffff'; x.fillRect(1,3,2,1); x.fillRect(5,3,2,1);
+    x.fillStyle='#111111'; x.fillRect(0,3,1,1); x.fillRect(7,3,1,1);
+    x.fillStyle='#e8a8a8'; x.fillRect(2,5,4,2);
+    x.fillStyle='#8d6e63'; x.fillRect(3,7,2,1);
+  });
+}
+const cowFaceMat=new THREE.MeshLambertMaterial({map:makeCowFaceTex()});
+const sheepFaceMat=new THREE.MeshLambertMaterial({map:makeSheepFaceTex()});
+
+function makeNickSprite(nick){
   const c=document.createElement('canvas'); c.width=192; c.height=36;
   const x=c.getContext('2d'); x.clearRect(0,0,192,36);
   x.fillStyle='rgba(0,0,0,0.52)'; x.fillRect(16,6,160,24);
@@ -547,15 +584,12 @@ function createPlayerModel(skin=PLAYER_SKIN, nick='Player'){
   const shirtMat=new THREE.MeshLambertMaterial({color:skin.shirt||'#00aaaa'});
   const pantsMat=new THREE.MeshLambertMaterial({color:skin.pants||'#2b3f8f'});
   const hairMat=new THREE.MeshLambertMaterial({color:'#3b2516'});
+  const faceMat=new THREE.MeshLambertMaterial({map:makeSteveFaceTex(skin.skin)});
   const headPivot=new THREE.Group(); headPivot.position.set(0,1.34,0);
   headPivot.rotation.order='YXZ';
-  const head=new THREE.Mesh(new THREE.BoxGeometry(0.48,0.48,0.48),[skinMat,skinMat,hairMat,skinMat,hairMat,skinMat]);
+  const head=new THREE.Mesh(new THREE.BoxGeometry(0.48,0.48,0.48),[skinMat,skinMat,hairMat,skinMat,hairMat,faceMat]);
   head.position.set(0,0.24,0);
-  const eyeL=new THREE.Mesh(new THREE.BoxGeometry(0.08,0.08,0.02),new THREE.MeshBasicMaterial({color:'#ffffff'})); eyeL.position.set(-0.12,0.26,-0.25);
-  const eyeR=eyeL.clone(); eyeR.position.x=0.12;
-  const pupL=new THREE.Mesh(new THREE.BoxGeometry(0.04,0.04,0.03),new THREE.MeshBasicMaterial({color:'#3f3ba8'})); pupL.position.set(-0.11,0.26,-0.255);
-  const pupR=pupL.clone(); pupR.position.x=0.11;
-  headPivot.add(head,eyeL,eyeR,pupL,pupR);
+  headPivot.add(head);
   const torso=new THREE.Mesh(new THREE.BoxGeometry(0.48,0.68,0.26),shirtMat); torso.position.set(0,1.0,0);
   const legL=new THREE.Mesh(new THREE.BoxGeometry(0.22,0.66,0.22),pantsMat); legL.position.set(-0.12,0.33,0);
   const legR=legL.clone(); legR.position.x=0.12;
@@ -563,12 +597,12 @@ function createPlayerModel(skin=PLAYER_SKIN, nick='Player'){
   const armR=armL.clone(); armR.position.x=0.34;
   const nickSp=makeNickSprite(nick);
   g.add(headPivot,torso,legL,legR,armL,armR,nickSp);
-  return {group:g,headPivot,armL,armR,legL,legR,skinMat,shirtMat,pantsMat,nickSp,bubble:null,bubbleT:0};
+  return {group:g,headPivot,armL,armR,legL,legR,skinMat,shirtMat,pantsMat,faceMat,nickSp,bubble:null,bubbleT:0};
 }
 const myModel=createPlayerModel(PLAYER_SKIN,PLAYER_NICK); myModel.group.visible=false; scene.add(myModel.group);
 function updateModelSkin(m,skin){
   if(!m||!skin) return;
-  if(skin.skin) m.skinMat.color.set(skin.skin);
+  if(skin.skin){ m.skinMat.color.set(skin.skin); m.faceMat.map=makeSteveFaceTex(skin.skin); m.faceMat.needsUpdate=true; }
   if(skin.shirt) m.shirtMat.color.set(skin.shirt);
   if(skin.pants) m.pantsMat.color.set(skin.pants);
 }
@@ -578,7 +612,14 @@ function updateModelNick(m,nick){
   m.nickSp=makeNickSprite(nick); m.group.add(m.nickSp);
 }
 
-function surfaceY(x,z){ x=Math.floor(x); z=Math.floor(z); let y=heightAt(x,z)+1; while(isSolid(getBlock(x,y,z))&&y<MAX_Y-2) y++; while(y>2&&!isSolid(getBlock(x,y-1,z))) y--; return y; }
+function safeMobY(x,z){
+  x=Math.floor(x); z=Math.floor(z);
+  for(let y=MAX_Y-2;y>=1;y--){
+    const b=getBlock(x,y,z);
+    if(isSolid(b)) return y+1;
+  }
+  return heightAt(x,z)+1;
+}
 
 const handGroup=new THREE.Group();
 const fpArm=new THREE.Mesh(new THREE.BoxGeometry(0.18,0.56,0.18),myModel.skinMat);
@@ -641,23 +682,14 @@ function renderTpList(){
       const tx=r.target?r.target.x:r.model.group.position.x;
       const ty=r.target?r.target.y:r.model.group.position.y+1.6;
       const tz=r.target?r.target.z:r.model.group.position.z;
-      smoothTeleport(tx,ty+0.2,tz);
-      document.getElementById('tpPanel').classList.add('hidden');
-      showToast('Teleportado para '+(r.nick||'Jogador'));
+      smoothTeleport(tx,ty+0.2,tz); document.getElementById('tpPanel').classList.add('hidden'); showToast('Teleportado para '+(r.nick||'Jogador'));
     };
     const bBring=document.createElement('button'); bBring.className='btn btn-sm'; bBring.textContent='TRAZER';
-    bBring.onclick=()=>{
-      sendNet({t:'tp',to:rid,x:player.x,y:player.y+0.2,z:player.z});
-      document.getElementById('tpPanel').classList.add('hidden');
-      showToast('Trazendo '+(r.nick||'Jogador')+'...');
-    };
+    bBring.onclick=()=>{ sendNet({t:'tp',to:rid,x:player.x,y:player.y+0.2,z:player.z}); document.getElementById('tpPanel').classList.add('hidden'); showToast('Trazendo '+(r.nick||'Jogador')+'...'); };
     btns.append(bBring,bGo); row.append(nm,btns); list.appendChild(row);
   }
 }
-function smoothTeleport(x,y,z){
-  player.x=x; player.y=y; player.z=z; player.vy=0; player.fallStartY=y;
-  updateChunks(x,z);
-}
+function smoothTeleport(x,y,z){ player.x=x; player.y=y; player.z=z; player.vy=0; player.fallStartY=y; updateChunks(x,z); }
 
 const doors=new Map();
 function placeDoorLocal(x,y,z){
@@ -684,11 +716,25 @@ function removeDropLocal(dropId){ const idx=drops.findIndex(d=>d.dropId===dropId
 const mobs=[];
 function spawnSheep(x,y,z){
   const g=new THREE.Group();
-  const wool=new THREE.Mesh(new THREE.BoxGeometry(0.85,0.65,1.15),new THREE.MeshLambertMaterial({color:0xf4f4f0})); wool.position.y=0.72;
-  const head=new THREE.Mesh(new THREE.BoxGeometry(0.45,0.45,0.5),new THREE.MeshLambertMaterial({color:0xd9b99b})); head.position.set(0,0.92,0.68);
-  const legG=new THREE.BoxGeometry(0.2,0.42,0.2), legM=new THREE.MeshLambertMaterial({color:0xc8a98b});
+  const woolM=new THREE.MeshLambertMaterial({color:0xf4f4f0}), legM=new THREE.MeshLambertMaterial({color:0xc8a98b});
+  const wool=new THREE.Mesh(new THREE.BoxGeometry(0.85,0.65,1.15),woolM); wool.position.y=0.72;
+  const head=new THREE.Mesh(new THREE.BoxGeometry(0.46,0.46,0.48),[woolM,woolM,woolM,woolM,sheepFaceMat,woolM]); head.position.set(0,0.92,0.68);
+  const legG=new THREE.BoxGeometry(0.2,0.42,0.2);
   [[-0.25,0.21,0.36],[0.25,0.21,0.36],[-0.25,0.21,-0.36],[0.25,0.21,-0.36]].forEach(p=>{ const l=new THREE.Mesh(legG,legM); l.position.set(p[0],p[1],p[2]); g.add(l); });
   g.add(wool,head); g.position.set(x,y,z); scene.add(g); mobs.push({type:'sheep',mesh:g,hp:5,dir:Math.random()*6,walkT:0,hitT:0});
+}
+function spawnCow(x,y,z){
+  const g=new THREE.Group();
+  const bodyM=new THREE.MeshLambertMaterial({color:0x4a3525}), spotM=new THREE.MeshLambertMaterial({color:0xd8d8d8});
+  const body=new THREE.Mesh(new THREE.BoxGeometry(0.92,0.75,1.3),bodyM); body.position.y=0.82;
+  const spot=new THREE.Mesh(new THREE.BoxGeometry(0.94,0.32,0.45),spotM); spot.position.set(0,0.92,0.05);
+  const head=new THREE.Mesh(new THREE.BoxGeometry(0.5,0.5,0.48),[bodyM,bodyM,bodyM,bodyM,cowFaceMat,bodyM]); head.position.set(0,1.02,0.78);
+  const hornG=new THREE.BoxGeometry(0.08,0.16,0.08), hornM=new THREE.MeshLambertMaterial({color:0x555555});
+  const hL=new THREE.Mesh(hornG,hornM); hL.position.set(-0.22,1.32,0.76);
+  const hR=hL.clone(); hR.position.x=0.22;
+  const legG=new THREE.BoxGeometry(0.22,0.5,0.22);
+  [[-0.28,0.25,0.4],[0.28,0.25,0.4],[-0.28,0.25,-0.4],[0.28,0.25,-0.4]].forEach(p=>{ const l=new THREE.Mesh(legG,bodyM); l.position.set(p[0],p[1],p[2]); g.add(l); });
+  g.add(body,spot,head,hL,hR); g.position.set(x,y,z); scene.add(g); mobs.push({type:'cow',mesh:g,hp:7,dir:Math.random()*6,walkT:0,hitT:0});
 }
 function tintGroup(group,isRed){
   group.traverse(obj=>{
@@ -736,9 +782,9 @@ function updateRoomHud(){
 function getOrCreateRemote(id,skin,nick){
   if(!remotePlayers.has(id)){
     const model=createPlayerModel(skin||{skin:'#b88462',shirt:'#e04836',pants:'#2b3f8f'},nick||'Jogador');
-    scene.add(model.group); remotePlayers.set(id,{model,target:null,nick:nick||'Jogador',skin:skin||null});
+    scene.add(model.group); remotePlayers.set(id,{model,target:null,nick:nick||'Jogador',skin:skin||null,lastSeen:Date.now()});
   } else {
-    const r=remotePlayers.get(id);
+    const r=remotePlayers.get(id); r.lastSeen=Date.now();
     if(skin){ r.skin=skin; updateModelSkin(r.model,skin); }
     if(nick && nick!==r.nick){ r.nick=nick; updateModelNick(r.model,nick); }
   }
@@ -796,6 +842,10 @@ function handleNetData(d){
   }
 }
 
+function sendLeave(){ if(roomTopic) sendNet({t:'leave'}); }
+addEventListener('beforeunload',sendLeave);
+addEventListener('pagehide',sendLeave);
+
 function connectRoom(code,hostFlag){
   isHost=hostFlag; roomCode=code; roomTopic='mc3d_norm_srv/'+code;
   document.getElementById('mpStatus').textContent='Conectando '+code+'...';
@@ -810,7 +860,6 @@ function connectRoom(code,hostFlag){
   mqttClient.on('reconnect',()=>{ if(roomTopic) sendNet({t:'join',nick:PLAYER_NICK,skin:PLAYER_SKIN}); });
   mqttClient.on('message',(topic,payload)=>{ try{ handleNetData(JSON.parse(payload.toString())); }catch(e){} });
   mqttClient.on('error',err=>showErr(err.message||String(err)));
-  addEventListener('beforeunload',()=>{ sendNet({t:'leave'}); });
 }
 function startHost(){ WORLD_SEED=Math.floor((Math.random()*900000+100000)+(Date.now()%9999)); connectRoom(genCode(),true); }
 function startJoin(){ const code=document.getElementById('roomInput').value.trim().toUpperCase(); if(code.length!==6){ showToast('Digite 6 caracteres!'); return; } connectRoom(code,false); }
@@ -819,10 +868,11 @@ const devScreen=document.getElementById('deviceScreen'), menuScreen=document.get
 
 function drawSkinPreview(){
   const c=document.getElementById('skinPreview').getContext('2d'); c.clearRect(0,0,32,48);
+  c.fillStyle=PLAYER_SKIN.skin; c.fillRect(10,4,12,10);
   c.fillStyle='#3b2516'; c.fillRect(10,2,12,4);
-  c.fillStyle=PLAYER_SKIN.skin; c.fillRect(10,6,12,8);
-  c.fillStyle='#fff'; c.fillRect(12,9,3,2); c.fillRect(17,9,3,2);
-  c.fillStyle='#3f3ba8'; c.fillRect(13,9,2,2); c.fillRect(17,9,2,2);
+  c.fillStyle='#fff'; c.fillRect(12,8,3,2); c.fillRect(17,8,3,2);
+  c.fillStyle='#4a3db8'; c.fillRect(13,8,2,2); c.fillRect(17,8,2,2);
+  c.fillStyle='#5c3824'; c.fillRect(13,11,6,2);
   c.fillStyle=PLAYER_SKIN.shirt; c.fillRect(10,14,12,14); c.fillRect(5,14,5,11); c.fillRect(22,14,5,11);
   c.fillStyle=PLAYER_SKIN.skin; c.fillRect(5,25,5,4); c.fillRect(22,25,5,4);
   c.fillStyle=PLAYER_SKIN.pants; c.fillRect(10,28,6,16); c.fillRect(16,28,6,16);
@@ -876,8 +926,18 @@ function targetBlock(){
 }
 function findNearBoat(){
   let best=null, bd=3.2;
-  for(const bt of boats.values()){ const d=Math.hypot(bt.x-player.x,bt.z-player.z); if(d<bd){ bd=d; best=bt; } }
+  for(const bt of boats.values()){ const d=Math.hypot(bt.x-player.x,bt.y-(player.y-1.2),bt.z-player.z); if(d<bd){ bd=d; best=bt; } }
   return best;
+}
+function canSeeTarget(tx,ty,tz){
+  const dx=tx-player.x, dy=ty-player.y, dz=tz-player.z, dist=Math.hypot(dx,dy,dz);
+  if(dist>3.5||Math.abs(dy)>2.2) return false;
+  const steps=Math.ceil(dist*3);
+  for(let i=1;i<steps;i++){
+    const f=i/steps;
+    if(isSolid(getBlock(player.x+dx*f,player.y+dy*f,player.z+dz*f))) return false;
+  }
+  return true;
 }
 function getSwordDamage(){
   const id=hotbar[selSlot]?.id;
@@ -890,11 +950,13 @@ function doBreak(){
   if(isMulti){
     for(const [rid,r] of remotePlayers){
       if(!r.target) continue;
-      const dx=r.target.x-player.x, dz=r.target.z-player.z, dist=Math.hypot(dx,dz);
-      if(dist<3.6){ sendNet({t:'pvpHit',to:rid,dmg:dmg>=3?2:1,kx:(dx/(dist||1))*0.9,kz:(dz/(dist||1))*0.9}); playSfx('hurt'); return; }
+      if(canSeeTarget(r.target.x,r.target.y-0.8,r.target.z)){
+        const dx=r.target.x-player.x, dz=r.target.z-player.z, dist=Math.hypot(dx,dz)||1;
+        sendNet({t:'pvpHit',to:rid,dmg:dmg>=3?2:1,kx:(dx/dist)*0.9,kz:(dz/dist)*0.9}); playSfx('hurt'); return;
+      }
     }
   }
-  const mob=mobs.find(m=>Math.hypot(m.mesh.position.x-player.x,m.mesh.position.z-player.z)<3.6);
+  const mob=mobs.find(m=>canSeeTarget(m.mesh.position.x,m.mesh.position.y+0.7,m.mesh.position.z));
   if(mob){
     mob.hp-=dmg; mob.hitT=0.25; tintGroup(mob.mesh,true); playSfx('hurt');
     if(mob.hp<=0){ const p=mob.mesh.position; scene.remove(mob.mesh); mobs.splice(mobs.indexOf(mob),1); spawnDrop(B.MEAT,p.x,p.y,p.z,2); }
@@ -1037,7 +1099,12 @@ function startGame(multi){
     if(b===B.TORCH){ const [x,y,z]=k.split(',').map(Number); addTorchLight(x,y,z); }
     else if(b===B.BED){ const [x,y,z]=k.split(',').map(Number); placeBedLocal(x,y,z); }
   }
-  for(let i=0;i<8;i++){ const ang=(i/8)*Math.PI*2, dist=8+Math.random()*20, sx=player.x+Math.cos(ang)*dist, sz=player.z+Math.sin(ang)*dist; spawnSheep(sx,surfaceY(sx,sz),sz); }
+  for(let i=0;i<6;i++){
+    const ang=(i/6)*Math.PI*2, dist=8+Math.random()*18, sx=player.x+Math.cos(ang)*dist, sz=player.z+Math.sin(ang)*dist;
+    spawnSheep(sx,safeMobY(sx,sz),sz);
+    const cx=player.x+Math.cos(ang+0.5)*dist, cz=player.z+Math.sin(ang+0.5)*dist;
+    spawnCow(cx,safeMobY(cx,cz),cz);
+  }
   running=true;
 }
 document.getElementById('btnRespawn').onclick=()=>{ player.dead=false; player.hp=20; player.food=20; ridingBoatId=null; player.x=0.5; player.z=0.5; player.y=safeSpawnY(0,0); player.vy=0; document.getElementById('deathScreen').classList.add('hidden'); };
@@ -1090,13 +1157,15 @@ function loop(now){
   netT+=dt;
   if(isMulti&&netT>0.06){ netT=0; sendNet({t:'pos',x:player.x,y:player.y,z:player.z,yaw:player.yaw,pitch:player.pitch,bodyYaw:player.bodyYaw,mv:moving,skin:PLAYER_SKIN,nick:PLAYER_NICK}); }
 
-  for(const r of remotePlayers.values()){
+  const nowMs=Date.now();
+  for(const [rid,r] of remotePlayers){
+    if(nowMs-r.lastSeen>5000){ removeRemote(rid); continue; }
     if(!r.target) continue;
     r.model.group.position.lerp(new THREE.Vector3(r.target.x,r.target.y-1.6,r.target.z),0.32);
     const byaw=(r.target.bodyYaw!==undefined)?r.target.bodyYaw:r.target.yaw;
     r.model.group.rotation.y=byaw;
     r.model.headPivot.rotation.set(Math.max(-1.3,Math.min(1.3,r.target.pitch||0)),angleDiff(byaw,r.target.yaw),0);
-    const sw=r.target.mv?Math.sin(now*0.012)*0.55:0; r.model.legL.rotation.x=sw; r.model.legR.rotation.x=-sw; r.model.armL.rotation.x=-sw; r.model.armR.rotation.x=sw;
+    const sw=r.target.mv?Math.sin(now*0.012)*0.55:0; r.model.legL.rotation.x=-sw; r.model.legR.rotation.x=sw; r.model.armL.rotation.x=sw; r.model.armR.rotation.x=-sw;
     if(r.model.bubbleT>0){ r.model.bubbleT-=dt; if(r.model.bubbleT<=0&&r.model.bubble){ r.model.group.remove(r.model.bubble); r.model.bubble=null; } }
   }
   if(myModel.bubbleT>0){ myModel.bubbleT-=dt; if(myModel.bubbleT<=0&&myModel.bubble){ myModel.group.remove(myModel.bubble); myModel.bubble=null; } }
@@ -1109,7 +1178,7 @@ function loop(now){
     const m=mobs[i]; if(m.hitT>0){ m.hitT-=dt; if(m.hitT<=0) tintGroup(m.mesh,false); }
     m.walkT+=dt; if(m.walkT>3){ m.walkT=0; m.dir=Math.random()*6.28; }
     const tx=m.mesh.position.x+Math.sin(m.dir)*dt*0.9, tz=m.mesh.position.z+Math.cos(m.dir)*dt*0.9;
-    if(!isSolid(getBlock(tx,m.mesh.position.y+0.5,tz))){ m.mesh.position.set(tx,surfaceY(tx,tz),tz); m.mesh.rotation.y=m.dir; }
+    if(!isSolid(getBlock(tx,m.mesh.position.y+0.5,tz))){ m.mesh.position.set(tx,safeMobY(tx,tz),tz); m.mesh.rotation.y=m.dir; }
   }
 
   handGroup.visible=!player.thirdPerson; let bobY=0, rotX=0;
@@ -1127,7 +1196,7 @@ function loop(now){
     myModel.group.visible=true; myModel.group.position.set(player.x,player.y-1.6,player.z);
     myModel.group.rotation.y=player.bodyYaw;
     myModel.headPivot.rotation.set(Math.max(-1.3,Math.min(1.3,player.pitch)),angleDiff(player.bodyYaw,player.yaw),0);
-    const sw=moving?Math.sin(now*0.012)*0.55:0; myModel.legL.rotation.x=sw; myModel.legR.rotation.x=-sw; myModel.armL.rotation.x=-sw; myModel.armR.rotation.x=sw;
+    const sw=moving?Math.sin(now*0.012)*0.55:0; myModel.legL.rotation.x=-sw; myModel.legR.rotation.x=sw; myModel.armL.rotation.x=sw; myModel.armR.rotation.x=-sw;
     camera.position.set(player.x-fwdX*4,player.y+1.4,player.z-fwdZ*4); camera.lookAt(player.x,player.y,player.z);
   } else {
     myModel.group.visible=false; camera.position.set(player.x,player.y,player.z);
