@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>MineCraft 3D Crossplay</title>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
-<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
 <style>
 *{box-sizing:border-box;margin:0;padding:0;user-select:none;-webkit-user-select:none;touch-action:none}
 html,body{width:100%;height:100%;overflow:hidden;background:#87ceeb;font-family:monospace;color:#fff}
@@ -80,7 +80,7 @@ canvas{display:block;width:100%;height:100%}
 
 <div id="multiScreen" class="screen hidden">
   <div class="title" style="font-size:24px">MULTIPLAYER / SERVER</div>
-  <div class="sub" id="mpStatus">Crie um server ou entre com o código de 6 letras (funciona em outras redes).</div>
+  <div class="sub" id="mpStatus">Crie um server ou entre com o código de 6 letras (WebSocket grátis, funciona em qualquer rede).</div>
   <button class="btn" id="btnHost">CRIAR SERVER (HOST)</button>
   <div style="font-size:12px;color:#aaa">OU ENTRAR EM UM SERVER:</div>
   <input class="inp" id="roomInput" maxlength="6" placeholder="ABCDEF">
@@ -244,7 +244,7 @@ function makeSkySprite(col,core){
 const sunSprite=makeSkySprite('#ffe84d','#fff9b0'), moonSprite=makeSkySprite('#b8c6e0','#eef3ff');
 scene.add(sunSprite,moonSprite);
 
-const SAVE_KEY='mc3d_mp_v4';
+const SAVE_KEY='mc3d_mp_v5';
 let saveState={deltas:{},pos:null,hotbar:null,flyEnabled:false};
 try{ const r=localStorage.getItem(SAVE_KEY); if(r) saveState=Object.assign(saveState,JSON.parse(r)); }catch(e){}
 let deltas=saveState.deltas||{};
@@ -361,9 +361,8 @@ function updateChunks(px,pz){
   }
 }
 
-let deviceMode='mobile', isMulti=false, isHost=false, peer=null, conn=null, roomCode='';
-const ROOM_PREFIX='mc3d-br-room-';
-const conns=new Map(), remotePlayers=new Map();
+let deviceMode='mobile', isMulti=false, isHost=false, roomCode='';
+const remotePlayers=new Map();
 
 const player={x:0.5,y:24,z:0.5,vy:0,yaw:0,pitch:0,hp:20,food:20,onGround:false,thirdPerson:false,dead:false,fallStartY:24};
 let flyEnabled=Boolean(saveState.flyEnabled), isFlying=false;
@@ -519,45 +518,55 @@ function tintGroup(group,isRed){
   });
 }
 
-// === SERVIDOR P2P MULTI-REDE (STUN + TURN + RELAY + SPAWN IMEDIATO) ===
-const PEER_CFG={
-  host:'0.peerjs.com', port:443, secure:true, debug:1,
-  config:{
-    iceTransportPolicy:'all', iceCandidatePoolSize:4,
-    iceServers:[
-      {urls:'stun:stun.l.google.com:19302'},
-      {urls:'stun:stun1.l.google.com:19302'},
-      {urls:'stun:stun2.l.google.com:19302'},
-      {urls:'stun:global.stun.twilio.com:3478'},
-      {urls:'turn:openrelay.metered.ca:80',username:'openrelayproject',credential:'openrelayproject'},
-      {urls:'turn:openrelay.metered.ca:443',username:'openrelayproject',credential:'openrelayproject'},
-      {urls:'turn:openrelay.metered.ca:443?transport=tcp',username:'openrelayproject',credential:'openrelayproject'},
-      {urls:'turns:openrelay.metered.ca:443?transport=tcp',username:'openrelayproject',credential:'openrelayproject'}
-    ]
-  }
-};
+// === SERVIDOR MULTIPLAYER GRÁTIS (MQTT OVER WEBSOCKET - QUALQUER REDE) ===
+const MQTT_BROKER='wss://broker.emqx.io:8084/mqtt';
+const MY_ID='p_'+Math.random().toString(36).slice(2,9);
+const onlinePeers=new Set([MY_ID]);
+let mqttClient=null, roomTopic='';
+
 function genCode(){ const ch='ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; let s=''; for(let i=0;i<6;i++) s+=ch[(Math.random()*ch.length)|0]; return s; }
 function updateRoomHud(){
   const el=document.getElementById('roomHud');
-  const count=isHost?conns.size+1:(conn&&conn.open?2:1);
-  el.textContent=`Server: ${roomCode} (${count} online${isHost?' • HOST':''})`;
+  el.textContent=`Sala: ${roomCode} (${onlinePeers.size} online${isHost?' • HOST':''})`;
   el.classList.remove('hidden');
 }
 function getOrCreateRemote(id){
   if(!remotePlayers.has(id)){ const model=createPlayerModel(0xe04836); scene.add(model.group); remotePlayers.set(id,{model,target:null,hitTimer:0}); }
   return remotePlayers.get(id);
 }
-function removeRemote(id){ const r=remotePlayers.get(id); if(r){ scene.remove(r.model.group); remotePlayers.delete(id); } }
-function sendNet(data){
-  data.from=peer?peer.id:'local';
-  if(isHost){ for(const c of conns.values()) if(c.open) c.send(data); }
-  else if(conn&&conn.open) conn.send(data);
+function removeRemote(id){
+  onlinePeers.delete(id);
+  const r=remotePlayers.get(id); if(r){ scene.remove(r.model.group); remotePlayers.delete(id); }
+  updateRoomHud();
 }
-function relayExcept(data,exceptId){ if(!isHost) return; for(const [id,c] of conns) if(id!==exceptId&&c.open) c.send(data); }
-function handleNetData(d,fromId){
-  if(isHost&&d.t!=='syncAll') relayExcept(d,fromId);
-  if(d.t==='pos'){
-    const pid=d.from||fromId;
+function sendNet(data){
+  if(!mqttClient||!mqttClient.connected||!roomTopic) return;
+  data.from=MY_ID;
+  mqttClient.publish(roomTopic,JSON.stringify(data));
+}
+function setBlock(x,y,z,b){ setBlockLocal(x,y,z,b); sendNet({t:'blk',x:Math.floor(x),y:Math.floor(y),z:Math.floor(z),b}); }
+
+function handleNetData(d){
+  if(!d||d.from===MY_ID) return;
+  const pid=d.from;
+  if(d.t==='join'){
+    const isNew=!onlinePeers.has(pid);
+    onlinePeers.add(pid); updateRoomHud();
+    if(isNew){
+      showToast('Um Jogador Entrou no server!',3500);
+      const r=getOrCreateRemote(pid);
+      r.model.group.visible=true;
+      r.model.group.position.set(player.x+2,player.y-1.6,player.z);
+    }
+    sendNet({t:'pos',x:player.x,y:player.y,z:player.z,yaw:player.yaw,mv:false});
+    if(isHost){
+      const doorList=[]; for(const dr of doors.values()) doorList.push({x:dr.x,y:dr.y,z:dr.z,open:dr.open});
+      sendNet({t:'syncAll',to:pid,deltas,doors:doorList});
+    }
+  }
+  else if(d.t==='leave'){ removeRemote(pid); showToast('Um jogador saiu do server.'); }
+  else if(d.t==='pos'){
+    onlinePeers.add(pid); updateRoomHud();
     const r=getOrCreateRemote(pid);
     r.target=d; r.model.group.visible=true;
     if(r.model.group.position.lengthSq()<0.01) r.model.group.position.set(d.x,d.y-1.6,d.z);
@@ -569,7 +578,7 @@ function handleNetData(d,fromId){
   else if(d.t==='dropAdd') spawnDropLocal(d.dropId,d.id,d.x,d.y,d.z,d.n);
   else if(d.t==='dropPick') removeDropLocal(d.dropId);
   else if(d.t==='pvpHit'){
-    if(d.to&&peer&&d.to!==peer.id) return;
+    if(d.to&&d.to!==MY_ID) return;
     player.hp=Math.max(0,player.hp-(d.dmg||1)); localHitTimer=1; playSfx('hurt');
     const kx=d.kx||0, kz=d.kz||0;
     if(!blockedAt(player.x+kx,player.y-0.5,player.z)) player.x+=kx;
@@ -577,51 +586,36 @@ function handleNetData(d,fromId){
     showToast('Você levou um golpe!');
   }
   else if(d.t==='syncAll'){
+    if(d.to&&d.to!==MY_ID) return;
     if(d.deltas){
       for(const [k,b] of Object.entries(d.deltas)){ const [x,y,z]=k.split(',').map(Number); setBlockLocal(x,y,z,b,false); }
       for(const k of chunks.keys()){ const [cx,cz]=k.split(',').map(Number); buildChunkMesh(cx,cz); }
     }
     if(Array.isArray(d.doors)) d.doors.forEach(dr=>{ placeDoorLocal(dr.x,dr.y,dr.z); if(dr.open) toggleDoor(dr.x,dr.y,dr.z); });
-    sendNet({t:'pos',x:player.x,y:player.y,z:player.z,yaw:player.yaw,mv:false});
   }
 }
-function bindConn(c){
-  const cid=c.peer; conns.set(cid,c); if(!isHost) conn=c;
-  c.on('open',()=>{
-    updateRoomHud(); showToast('Um Jogador Entrou no server!',3500);
-    const r=getOrCreateRemote(cid);
-    r.model.group.visible=true;
-    r.model.group.position.set(player.x+2,player.y-1.6,player.z);
-    if(isHost){
-      const doorList=[]; for(const d of doors.values()) doorList.push({x:d.x,y:d.y,z:d.z,open:d.open});
-      c.send({t:'syncAll',deltas,doors:doorList});
-      c.send({t:'pos',from:peer.id,x:player.x,y:player.y,z:player.z,yaw:player.yaw,mv:false});
-    } else {
-      c.send({t:'pos',from:peer.id,x:player.x,y:player.y,z:player.z,yaw:player.yaw,mv:false});
-    }
+
+function connectRoom(code,hostFlag){
+  isHost=hostFlag; roomCode=code; roomTopic='mc3d_br_server/'+code;
+  document.getElementById('mpStatus').textContent='Conectando ao server '+code+'...';
+  mqttClient=mqtt.connect(MQTT_BROKER,{clientId:MY_ID+'_'+code,clean:true,reconnectPeriod:2000});
+  mqttClient.on('connect',()=>{
+    mqttClient.subscribe(roomTopic,err=>{
+      if(err){ showErr('Falha ao entrar na sala'); return; }
+      updateRoomHud(); startGame(true);
+      showToast((isHost?'Server criado! ':'Conectado! ')+'Código: '+code,5000);
+      sendNet({t:'join'});
+    });
   });
-  c.on('data',d=>handleNetData(d,cid));
-  c.on('error',err=>showErr((err.type||'')+' '+(err.message||String(err))));
-  c.on('close',()=>{ conns.delete(cid); removeRemote(cid); updateRoomHud(); showToast('Um jogador saiu do server.'); });
+  mqttClient.on('message',(topic,payload)=>{ try{ handleNetData(JSON.parse(payload.toString())); }catch(e){} });
+  mqttClient.on('error',err=>showErr(err.message||String(err)));
+  addEventListener('beforeunload',()=>{ sendNet({t:'leave'}); });
 }
-function setBlock(x,y,z,b){ setBlockLocal(x,y,z,b); sendNet({t:'blk',x:Math.floor(x),y:Math.floor(y),z:Math.floor(z),b}); }
-function startHost(){
-  isHost=true; roomCode=genCode();
-  document.getElementById('mpStatus').textContent='Abrindo server '+roomCode+'...';
-  peer=new Peer(ROOM_PREFIX+roomCode,PEER_CFG);
-  peer.on('error',err=>showErr(err.type+': '+(err.message||'')));
-  peer.on('disconnected',()=>{ if(peer&&!peer.destroyed) peer.reconnect(); });
-  peer.on('open',()=>{ updateRoomHud(); startGame(true); showToast('Server online! Código: '+roomCode,5000); });
-  peer.on('connection',c=>bindConn(c));
-}
+function startHost(){ connectRoom(genCode(),true); }
 function startJoin(){
   const code=document.getElementById('roomInput').value.trim().toUpperCase();
   if(code.length!==6){ showToast('Digite 6 caracteres!'); return; }
-  isHost=false; roomCode=code; document.getElementById('mpStatus').textContent='Conectando ao server '+code+'...';
-  peer=new Peer(undefined,PEER_CFG);
-  peer.on('error',err=>showErr(err.type+': '+(err.message||'')));
-  peer.on('disconnected',()=>{ if(peer&&!peer.destroyed) peer.reconnect(); });
-  peer.on('open',()=>{ const c=peer.connect(ROOM_PREFIX+code,{serialization:'json',reliable:true}); bindConn(c); startGame(true); });
+  connectRoom(code,false);
 }
   const devScreen=document.getElementById('deviceScreen');
 const menuScreen=document.getElementById('menuScreen');
@@ -787,7 +781,6 @@ function startGame(multi){
   document.getElementById('btnDrop').classList.toggle('hidden',!isMob);
   document.getElementById('pcTutorial').classList.toggle('hidden',isMob);
   syncFly();
-  // No multiplayer, sempre nasce perto de (0,0) para todos se verem imediatamente
   if(saveState.pos && !multi){
     player.x=saveState.pos.x; player.y=saveState.pos.y; player.z=saveState.pos.z;
     player.yaw=saveState.pos.yaw||0; player.pitch=saveState.pos.pitch||0;
