@@ -519,7 +519,7 @@ function tintGroup(group,isRed){
   });
 }
 
-// === SERVIDOR P2P MULTI-REDE (STUN + TURN + RELAY MULTI-JOGADOR) ===
+// === SERVIDOR P2P MULTI-REDE (STUN + TURN + RELAY + SPAWN IMEDIATO) ===
 const PEER_CFG={
   host:'0.peerjs.com', port:443, secure:true, debug:1,
   config:{
@@ -556,7 +556,12 @@ function sendNet(data){
 function relayExcept(data,exceptId){ if(!isHost) return; for(const [id,c] of conns) if(id!==exceptId&&c.open) c.send(data); }
 function handleNetData(d,fromId){
   if(isHost&&d.t!=='syncAll') relayExcept(d,fromId);
-  if(d.t==='pos'){ const r=getOrCreateRemote(d.from||fromId); r.target=d; r.model.group.visible=true; }
+  if(d.t==='pos'){
+    const pid=d.from||fromId;
+    const r=getOrCreateRemote(pid);
+    r.target=d; r.model.group.visible=true;
+    if(r.model.group.position.lengthSq()<0.01) r.model.group.position.set(d.x,d.y-1.6,d.z);
+  }
   else if(d.t==='blk') setBlockLocal(d.x,d.y,d.z,d.b);
   else if(d.t==='door') toggleDoor(d.x,d.y,d.z);
   else if(d.t==='doorPlace') placeDoorLocal(d.x,d.y,d.z);
@@ -577,15 +582,22 @@ function handleNetData(d,fromId){
       for(const k of chunks.keys()){ const [cx,cz]=k.split(',').map(Number); buildChunkMesh(cx,cz); }
     }
     if(Array.isArray(d.doors)) d.doors.forEach(dr=>{ placeDoorLocal(dr.x,dr.y,dr.z); if(dr.open) toggleDoor(dr.x,dr.y,dr.z); });
+    sendNet({t:'pos',x:player.x,y:player.y,z:player.z,yaw:player.yaw,mv:false});
   }
 }
 function bindConn(c){
   const cid=c.peer; conns.set(cid,c); if(!isHost) conn=c;
   c.on('open',()=>{
     updateRoomHud(); showToast('Um Jogador Entrou no server!',3500);
+    const r=getOrCreateRemote(cid);
+    r.model.group.visible=true;
+    r.model.group.position.set(player.x+2,player.y-1.6,player.z);
     if(isHost){
       const doorList=[]; for(const d of doors.values()) doorList.push({x:d.x,y:d.y,z:d.z,open:d.open});
       c.send({t:'syncAll',deltas,doors:doorList});
+      c.send({t:'pos',from:peer.id,x:player.x,y:player.y,z:player.z,yaw:player.yaw,mv:false});
+    } else {
+      c.send({t:'pos',from:peer.id,x:player.x,y:player.y,z:player.z,yaw:player.yaw,mv:false});
     }
   });
   c.on('data',d=>handleNetData(d,cid));
@@ -775,8 +787,13 @@ function startGame(multi){
   document.getElementById('btnDrop').classList.toggle('hidden',!isMob);
   document.getElementById('pcTutorial').classList.toggle('hidden',isMob);
   syncFly();
-  if(saveState.pos){ player.x=saveState.pos.x; player.y=saveState.pos.y; player.z=saveState.pos.z; player.yaw=saveState.pos.yaw||0; player.pitch=saveState.pos.pitch||0; }
-  else { player.x=0.5; player.z=0.5; player.y=safeSpawnY(0,0); }
+  // No multiplayer, sempre nasce perto de (0,0) para todos se verem imediatamente
+  if(saveState.pos && !multi){
+    player.x=saveState.pos.x; player.y=saveState.pos.y; player.z=saveState.pos.z;
+    player.yaw=saveState.pos.yaw||0; player.pitch=saveState.pos.pitch||0;
+  } else {
+    player.x=0.5; player.z=0.5; player.y=safeSpawnY(0,0);
+  }
   updateChunks(player.x,player.z); updateHeldVisual();
   for(let i=0;i<4;i++){ const sx=player.x+(Math.random()*14-7), sz=player.z+(Math.random()*14-7); spawnSheep(sx,heightAt(sx,sz)+1,sz); }
   running=true;
