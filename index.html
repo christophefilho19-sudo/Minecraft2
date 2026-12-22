@@ -79,10 +79,10 @@ canvas{display:block;width:100%;height:100%}
 </div>
 
 <div id="multiScreen" class="screen hidden">
-  <div class="title" style="font-size:24px">MULTIPLAYER</div>
-  <div class="sub" id="mpStatus">Escolha criar uma sala ou entrar com o código de 6 letras.</div>
-  <button class="btn" id="btnHost">CRIAR SALA</button>
-  <div style="font-size:12px;color:#aaa">OU ENTRAR NA SALA:</div>
+  <div class="title" style="font-size:24px">MULTIPLAYER / SERVER</div>
+  <div class="sub" id="mpStatus">Crie um server ou entre com o código de 6 letras (funciona em outras redes).</div>
+  <button class="btn" id="btnHost">CRIAR SERVER (HOST)</button>
+  <div style="font-size:12px;color:#aaa">OU ENTRAR EM UM SERVER:</div>
   <input class="inp" id="roomInput" maxlength="6" placeholder="ABCDEF">
   <button class="btn btn-blue" id="btnJoin">ENTRAR</button>
   <button class="btn btn-sm btn-red" id="btnBackMenu">VOLTAR</button>
@@ -244,7 +244,7 @@ function makeSkySprite(col,core){
 const sunSprite=makeSkySprite('#ffe84d','#fff9b0'), moonSprite=makeSkySprite('#b8c6e0','#eef3ff');
 scene.add(sunSprite,moonSprite);
 
-const SAVE_KEY='mc3d_mp_v3';
+const SAVE_KEY='mc3d_mp_v4';
 let saveState={deltas:{},pos:null,hotbar:null,flyEnabled:false};
 try{ const r=localStorage.getItem(SAVE_KEY); if(r) saveState=Object.assign(saveState,JSON.parse(r)); }catch(e){}
 let deltas=saveState.deltas||{};
@@ -361,8 +361,10 @@ function updateChunks(px,pz){
   }
 }
 
-let deviceMode='mobile', isMulti=false, peer=null, conn=null, roomCode='';
+let deviceMode='mobile', isMulti=false, isHost=false, peer=null, conn=null, roomCode='';
 const ROOM_PREFIX='mc3d-br-room-';
+const conns=new Map(), remotePlayers=new Map();
+
 const player={x:0.5,y:24,z:0.5,vy:0,yaw:0,pitch:0,hp:20,food:20,onGround:false,thirdPerson:false,dead:false,fallStartY:24};
 let flyEnabled=Boolean(saveState.flyEnabled), isFlying=false;
 let hotbar=(saveState.hotbar&&saveState.hotbar.length===9)?saveState.hotbar:Array.from({length:9},()=>({id:0,n:0}));
@@ -385,8 +387,6 @@ function createPlayerModel(shirtCol=0x00aaaa){
   return {group:g,armL,armR,legL,legR};
 }
 const myModel=createPlayerModel(0x00aaaa); myModel.group.visible=false; scene.add(myModel.group);
-const remoteModel=createPlayerModel(0xe04836); remoteModel.group.visible=false; scene.add(remoteModel.group);
-let remoteTarget=null;
 
 const handGroup=new THREE.Group();
 const fpArm=new THREE.Mesh(new THREE.BoxGeometry(0.18,0.56,0.18),new THREE.MeshLambertMaterial({color:0xc68642}));
@@ -486,7 +486,7 @@ function removeDropLocal(dropId){
   if(idx>=0){ scene.remove(drops[idx].mesh); drops.splice(idx,1); }
 }
 
-const mobs=[]; let nightZombieCount=0, lastNightState=false, remoteHitTimer=0, localHitTimer=0;
+const mobs=[]; let nightZombieCount=0, lastNightState=false, localHitTimer=0;
 function spawnSheep(x,y,z){
   const g=new THREE.Group();
   const wool=new THREE.Mesh(new THREE.BoxGeometry(0.85,0.65,1.15),new THREE.MeshLambertMaterial({color:0xf4f4f0})); wool.position.y=0.72;
@@ -519,71 +519,96 @@ function tintGroup(group,isRed){
   });
 }
 
+// === SERVIDOR P2P MULTI-REDE (STUN + TURN + RELAY MULTI-JOGADOR) ===
 const PEER_CFG={
-  host:'0.peerjs.com', port:443, secure:true,
-  config:{iceServers:[
-    {urls:'stun:stun.l.google.com:19302'},
-    {urls:'stun:stun1.l.google.com:19302'},
-    {urls:'turn:openrelay.metered.ca:80',username:'openrelayproject',credential:'openrelayproject'},
-    {urls:'turn:openrelay.metered.ca:443',username:'openrelayproject',credential:'openrelayproject'}
-  ]}
+  host:'0.peerjs.com', port:443, secure:true, debug:1,
+  config:{
+    iceTransportPolicy:'all', iceCandidatePoolSize:4,
+    iceServers:[
+      {urls:'stun:stun.l.google.com:19302'},
+      {urls:'stun:stun1.l.google.com:19302'},
+      {urls:'stun:stun2.l.google.com:19302'},
+      {urls:'stun:global.stun.twilio.com:3478'},
+      {urls:'turn:openrelay.metered.ca:80',username:'openrelayproject',credential:'openrelayproject'},
+      {urls:'turn:openrelay.metered.ca:443',username:'openrelayproject',credential:'openrelayproject'},
+      {urls:'turn:openrelay.metered.ca:443?transport=tcp',username:'openrelayproject',credential:'openrelayproject'},
+      {urls:'turns:openrelay.metered.ca:443?transport=tcp',username:'openrelayproject',credential:'openrelayproject'}
+    ]
+  }
 };
 function genCode(){ const ch='ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; let s=''; for(let i=0;i<6;i++) s+=ch[(Math.random()*ch.length)|0]; return s; }
-function sendNet(data){ if(conn&&conn.open) conn.send(data); }
+function updateRoomHud(){
+  const el=document.getElementById('roomHud');
+  const count=isHost?conns.size+1:(conn&&conn.open?2:1);
+  el.textContent=`Server: ${roomCode} (${count} online${isHost?' • HOST':''})`;
+  el.classList.remove('hidden');
+}
+function getOrCreateRemote(id){
+  if(!remotePlayers.has(id)){ const model=createPlayerModel(0xe04836); scene.add(model.group); remotePlayers.set(id,{model,target:null,hitTimer:0}); }
+  return remotePlayers.get(id);
+}
+function removeRemote(id){ const r=remotePlayers.get(id); if(r){ scene.remove(r.model.group); remotePlayers.delete(id); } }
+function sendNet(data){
+  data.from=peer?peer.id:'local';
+  if(isHost){ for(const c of conns.values()) if(c.open) c.send(data); }
+  else if(conn&&conn.open) conn.send(data);
+}
+function relayExcept(data,exceptId){ if(!isHost) return; for(const [id,c] of conns) if(id!==exceptId&&c.open) c.send(data); }
+function handleNetData(d,fromId){
+  if(isHost&&d.t!=='syncAll') relayExcept(d,fromId);
+  if(d.t==='pos'){ const r=getOrCreateRemote(d.from||fromId); r.target=d; r.model.group.visible=true; }
+  else if(d.t==='blk') setBlockLocal(d.x,d.y,d.z,d.b);
+  else if(d.t==='door') toggleDoor(d.x,d.y,d.z);
+  else if(d.t==='doorPlace') placeDoorLocal(d.x,d.y,d.z);
+  else if(d.t==='doorDel') removeDoorLocal(d.x,d.y,d.z);
+  else if(d.t==='dropAdd') spawnDropLocal(d.dropId,d.id,d.x,d.y,d.z,d.n);
+  else if(d.t==='dropPick') removeDropLocal(d.dropId);
+  else if(d.t==='pvpHit'){
+    if(d.to&&peer&&d.to!==peer.id) return;
+    player.hp=Math.max(0,player.hp-(d.dmg||1)); localHitTimer=1; playSfx('hurt');
+    const kx=d.kx||0, kz=d.kz||0;
+    if(!blockedAt(player.x+kx,player.y-0.5,player.z)) player.x+=kx;
+    if(!blockedAt(player.x,player.y-0.5,player.z+kz)) player.z+=kz;
+    showToast('Você levou um golpe!');
+  }
+  else if(d.t==='syncAll'){
+    if(d.deltas){
+      for(const [k,b] of Object.entries(d.deltas)){ const [x,y,z]=k.split(',').map(Number); setBlockLocal(x,y,z,b,false); }
+      for(const k of chunks.keys()){ const [cx,cz]=k.split(',').map(Number); buildChunkMesh(cx,cz); }
+    }
+    if(Array.isArray(d.doors)) d.doors.forEach(dr=>{ placeDoorLocal(dr.x,dr.y,dr.z); if(dr.open) toggleDoor(dr.x,dr.y,dr.z); });
+  }
+}
 function bindConn(c){
-  conn=c;
-  conn.on('open',()=>{
-    showToast('Um Jogador Entrou em seu mundo!',4000);
-    remoteModel.group.visible=true;
-    document.getElementById('roomHud').textContent=`Sala: ${roomCode} (Conectado)`;
-    document.getElementById('roomHud').classList.remove('hidden');
-    const doorList=[]; for(const d of doors.values()) doorList.push({x:d.x,y:d.y,z:d.z,open:d.open});
-    sendNet({t:'syncAll',deltas,doors:doorList});
-  });
-  conn.on('data',d=>{
-    if(d.t==='pos'){ remoteTarget=d; remoteModel.group.visible=true; }
-    else if(d.t==='blk') setBlockLocal(d.x,d.y,d.z,d.b);
-    else if(d.t==='door') toggleDoor(d.x,d.y,d.z);
-    else if(d.t==='doorPlace') placeDoorLocal(d.x,d.y,d.z);
-    else if(d.t==='doorDel') removeDoorLocal(d.x,d.y,d.z);
-    else if(d.t==='dropAdd') spawnDropLocal(d.dropId,d.id,d.x,d.y,d.z,d.n);
-    else if(d.t==='dropPick') removeDropLocal(d.dropId);
-    else if(d.t==='pvpHit'){
-      player.hp=Math.max(0,player.hp-(d.dmg||1)); localHitTimer=1; playSfx('hurt');
-      const kx=d.kx||0, kz=d.kz||0;
-      if(!blockedAt(player.x+kx,player.y-0.5,player.z)) player.x+=kx;
-      if(!blockedAt(player.x,player.y-0.5,player.z+kz)) player.z+=kz;
-      showToast('Você levou um golpe!');
-    }
-    else if(d.t==='syncAll'){
-      if(d.deltas){
-        for(const [k,b] of Object.entries(d.deltas)){ const [x,y,z]=k.split(',').map(Number); setBlockLocal(x,y,z,b,false); }
-        for(const k of chunks.keys()){ const [cx,cz]=k.split(',').map(Number); buildChunkMesh(cx,cz); }
-      }
-      if(Array.isArray(d.doors)) d.doors.forEach(dr=>{ placeDoorLocal(dr.x,dr.y,dr.z); if(dr.open) toggleDoor(dr.x,dr.y,dr.z); });
+  const cid=c.peer; conns.set(cid,c); if(!isHost) conn=c;
+  c.on('open',()=>{
+    updateRoomHud(); showToast('Um Jogador Entrou no server!',3500);
+    if(isHost){
+      const doorList=[]; for(const d of doors.values()) doorList.push({x:d.x,y:d.y,z:d.z,open:d.open});
+      c.send({t:'syncAll',deltas,doors:doorList});
     }
   });
-  conn.on('error',err=>showErr(err.message||String(err)));
-  conn.on('close',()=>{ showToast('Outro jogador saiu.'); remoteModel.group.visible=false; });
+  c.on('data',d=>handleNetData(d,cid));
+  c.on('error',err=>showErr((err.type||'')+' '+(err.message||String(err))));
+  c.on('close',()=>{ conns.delete(cid); removeRemote(cid); updateRoomHud(); showToast('Um jogador saiu do server.'); });
 }
 function setBlock(x,y,z,b){ setBlockLocal(x,y,z,b); sendNet({t:'blk',x:Math.floor(x),y:Math.floor(y),z:Math.floor(z),b}); }
 function startHost(){
-  roomCode=genCode(); document.getElementById('mpStatus').textContent='Criando sala '+roomCode+'...';
+  isHost=true; roomCode=genCode();
+  document.getElementById('mpStatus').textContent='Abrindo server '+roomCode+'...';
   peer=new Peer(ROOM_PREFIX+roomCode,PEER_CFG);
   peer.on('error',err=>showErr(err.type+': '+(err.message||'')));
-  peer.on('open',()=>{
-    document.getElementById('roomHud').textContent=`Sala: ${roomCode}`;
-    document.getElementById('roomHud').classList.remove('hidden');
-    startGame(true); showToast('Sala criada! Código: '+roomCode,5000);
-  });
+  peer.on('disconnected',()=>{ if(peer&&!peer.destroyed) peer.reconnect(); });
+  peer.on('open',()=>{ updateRoomHud(); startGame(true); showToast('Server online! Código: '+roomCode,5000); });
   peer.on('connection',c=>bindConn(c));
 }
 function startJoin(){
   const code=document.getElementById('roomInput').value.trim().toUpperCase();
   if(code.length!==6){ showToast('Digite 6 caracteres!'); return; }
-  roomCode=code; document.getElementById('mpStatus').textContent='Conectando a '+code+'...';
+  isHost=false; roomCode=code; document.getElementById('mpStatus').textContent='Conectando ao server '+code+'...';
   peer=new Peer(undefined,PEER_CFG);
   peer.on('error',err=>showErr(err.type+': '+(err.message||'')));
+  peer.on('disconnected',()=>{ if(peer&&!peer.destroyed) peer.reconnect(); });
   peer.on('open',()=>{ const c=peer.connect(ROOM_PREFIX+code,{serialization:'json',reliable:true}); bindConn(c); startGame(true); });
 }
   const devScreen=document.getElementById('deviceScreen');
@@ -618,11 +643,14 @@ function getSwordDamage(){
 }
 function doBreak(){
   initAudio(); hitAnim=1; const dmg=getSwordDamage();
-  if(isMulti&&remoteModel.group.visible&&remoteTarget){
-    const dx=remoteTarget.x-player.x, dz=remoteTarget.z-player.z, dist=Math.hypot(dx,dz);
-    if(dist<3.6){
-      sendNet({t:'pvpHit',dmg:dmg>=3?2:1,kx:(dx/(dist||1))*0.9,kz:(dz/(dist||1))*0.9});
-      remoteHitTimer=1; playSfx('hurt'); return;
+  if(isMulti){
+    for(const [rid,r] of remotePlayers){
+      if(!r.target) continue;
+      const dx=r.target.x-player.x, dz=r.target.z-player.z, dist=Math.hypot(dx,dz);
+      if(dist<3.6){
+        sendNet({t:'pvpHit',to:rid,dmg:dmg>=3?2:1,kx:(dx/(dist||1))*0.9,kz:(dz/(dist||1))*0.9});
+        r.hitTimer=1; playSfx('hurt'); return;
+      }
     }
   }
   const mob=mobs.find(m=>!m.dead&&Math.hypot(m.mesh.position.x-player.x,m.mesh.position.z-player.z)<3.6);
@@ -805,12 +833,14 @@ function loop(now){
 
   netT+=dt;
   if(isMulti&&netT>0.065){ netT=0; sendNet({t:'pos',x:player.x,y:player.y,z:player.z,yaw:player.yaw,mv:Math.hypot(mx,mz)>0.2}); }
-  if(remoteTarget){
-    remoteModel.group.position.lerp(new THREE.Vector3(remoteTarget.x,remoteTarget.y-1.6,remoteTarget.z),0.3);
-    remoteModel.group.rotation.y=remoteTarget.yaw;
-    const sw=remoteTarget.mv?Math.sin(now*0.012)*0.55:0;
-    remoteModel.legL.rotation.x=sw; remoteModel.legR.rotation.x=-sw;
-    remoteModel.armL.rotation.x=-sw; remoteModel.armR.rotation.x=sw;
+  for(const r of remotePlayers.values()){
+    if(!r.target) continue;
+    r.model.group.position.lerp(new THREE.Vector3(r.target.x,r.target.y-1.6,r.target.z),0.3);
+    r.model.group.rotation.y=r.target.yaw;
+    const sw=r.target.mv?Math.sin(now*0.012)*0.55:0;
+    r.model.legL.rotation.x=sw; r.model.legR.rotation.x=-sw;
+    r.model.armL.rotation.x=-sw; r.model.armR.rotation.x=sw;
+    if(r.hitTimer>0){ r.hitTimer-=dt; tintGroup(r.model.group,r.hitTimer>0); }
   }
 
   for(let i=drops.length-1;i>=0;i--){
@@ -837,7 +867,6 @@ function loop(now){
       if(!isSolid(getBlock(tx,m.mesh.position.y+0.5,tz))){ m.mesh.position.set(tx,heightAt(tx,tz)+1,tz); m.mesh.rotation.y=m.dir; }
     }
   }
-  if(remoteHitTimer>0){ remoteHitTimer-=dt; tintGroup(remoteModel.group,remoteHitTimer>0); }
   if(localHitTimer>0){ localHitTimer-=dt; tintGroup(myModel.group,localHitTimer>0); }
 
   handGroup.visible=!player.thirdPerson;
